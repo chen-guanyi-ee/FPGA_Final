@@ -1,197 +1,105 @@
-FPGA Snooker Renderer Handoff
-=============================
+FPGA Snooker Handoff
+====================
 
-Current status (2026-11-18)
----------------------------
-- Target: XC7A100T-CSG324-1, 1024x768 @ 60 Hz, shared 65 MHz pixel/core clock.
-- Latest RTL uses a staged physics working-record architecture and has completed
-  synthesis, placement, routing, physics regression, timing signoff, and DRC.
-- Latest routed checkpoint: build_physics_opt/routed.dcp
-- Latest reports: build_physics_opt/timing.rpt, build_physics_opt/util.rpt,
-  build_physics_opt/util_hier.rpt, and build_physics_opt/drc.rpt.
-- No bitstream has been generated from the new working-record RTL and it has not
-  been programmed onto the board.
-- The last known programmed bitstream remains
-  build_bram_impl/snooker_bram.bit (generated 2026-11-17 22:27, DONE=1).
-- Active RTL has been restored to 1024x768 @ 60 Hz and the shared 65 MHz clock
-  after the unsuccessful 1280x1024 experiment described below.
-- build/snooker.bit has also been restored byte-for-byte from the known-good
-  build_bram_impl/snooker_bram.bit. Both now have SHA-256
-  708878b921eb7b64f371e597d2bdf90ff544bb68f6c11f6b687e3edae7700a7f.
+Current state (2026-11-22, Asia/Taipei)
+---------------------------------------
+- Board: Nexys A7-100T (xc7a100tcsg324-1).
+- Active RTL and last programmed image: 1280x720 @ 60 Hz candidate.
+  The game/render clock is 65 MHz; VGA output is 74.25 MHz, with two
+  line BRAM buffers between the clock domains.
+- Bitstream: build_720p/snooker_720p.bit, rebuilt at 19:45 and programmed
+  over JTAG at 19:46 on 2026-11-22; DONE=1.
+  This is volatile FPGA configuration, not a flash image.
+- PC controller: tools/pc_mouse.py on COM5. The control window was
+  relaunched with the current code. Python stderr is in
+  control_720p_stderr.log; input/packet events are in
+  control_720p_events.log.
+- The user previously confirmed horizontal aiming and locking. The
+  controller was restarted on COM5 after programming; the event log at
+  19:48:58 shows a lock click sending 9 -> 8.
 
-1280x1024 experiment: temporarily abandoned
----------------------------------------------
-- A 1280x1024 @ 60 Hz experiment raised the shared pixel/core clock from 65 MHz
-  to 108 MHz and updated VGA timing, projection centres, HUD placement, UART
-  timing, and the light-gate divider width.
-- The experiment completed synthesis, placement, physical optimization, and
-  routing, but did not meet timing. The final routed result was WNS -3.828 ns
-  and TNS -3236.937 ns; hold timing passed with WHS +0.012 ns.
-- This was not a small isolated miss. At a 9.259 ns clock period, the worst
-  setup path needed roughly 13.087 ns, corresponding to only about 76 MHz.
-  Violations were widespread through shared physics/referee control and data
-  paths, so another implementation directive or seed was not a credible fix.
-- The attempted timing repairs (extra HUD pipeline stage, renderer delay change,
-  mul_pipe hierarchy preservation, and aggressive implementation directives)
-  were insufficient. No 1280x1024 bitstream was generated or programmed.
-- Active source has therefore been returned to the prior XGA configuration:
-  1024x768 @ 60 Hz, 65 MHz, negative XGA sync polarity, 512/384 projection
-  centre, XGA HUD coordinates, original one-stage HUD alignment, and original
-  48-cycle shot-gate divider.
-- The failed experiment remains archived in build_sxga/, build_sxga_impl.log,
-  and scripts/synth_sxga.tcl for diagnosis only. It is not the active release.
-- Do not resume 1280x1024 on the current shared-clock architecture. Reconsider it
-  only with a real two-clock/framebuffer architecture or with physics/referee
-  moved to a slower clock domain and proper clock-domain synchronization.
+Controller behavior and root cause
+----------------------------------
+- On this Windows input path, a physical right press was observed by Tk
+  as Button 1. The original right-button binding therefore never sent
+  the intended right/clutch bit. COM5 writes were also initially mistaken
+  for proof that the FPGA had acted on them.
+- A first workaround treated any Button 1 hold beyond 60 ms as aiming.
+  That made ordinary clicks turn into aim holds; a 110 ms click produced
+  10 -> 8 instead of the lock transition 9 -> 8.
+- Current behavior: a Button 1 drag of at least 12 px, or a stationary
+  hold of at least 300 ms, activates aim. A shorter click with less
+  movement sends a 30 ms left pulse for lock. Enter is an alternate lock
+  key. Native Button 3 remains bound for systems that deliver it.
+- The controller now starts in mode 1 ("aim only"), so horizontal motion
+  rotates the aim immediately. Press M to cycle through mode 2 (tip
+  only), mode 0 (tip then aim at the edge), and back to mode 1.
+- The actual FPGA double-click arbitration is 27,000,000 / 65,000,000
+  = about 415 ms after a single click before it enters MEASURE. Some
+  older tool text still says about 250 ms.
+- Do not reduce the 300 ms click/hold threshold without checking real
+  left-click events: the prior 60 ms setting broke locking.
 
-Latest routed result: staged working-record physics
----------------------------------------------------
-- Slices: 8,753 / 15,850 = 55.22%
-- LUTs: 21,174 / 63,400 = 33.40%
-- FFs: 18,515 / 126,800 = 14.60%
-- BRAM primitives: 32 RAMB36 + 5 RAMB18 = 34.5 BRAM36-equivalent tiles
-- DSP48E1: 39 / 240 = 16.25%
-- Physics hierarchy: 7,855 LUTs, 4,257 FFs, 14 RAMB36, 0 RAMB18, 2 DSPs
-- Setup WNS: +0.210 ns; TNS: 0; no failing setup endpoints
-- Hold slack: +0.019 ns; THS: 0
-- DRC: 0 errors and 0 critical warnings. There are 80 ordinary warnings:
-  CFGBVS/CONFIG_VOLTAGE unset, DSP pipeline advisories, and three RAMB18 async
-  control advisories. Review these before creating a release bitstream.
+720p implementation and validation
+----------------------------------
+- Routed checkpoint: build_720p/routed.dcp.
+- Reports: build_720p/util.rpt, timing.rpt, drc.rpt, power.rpt.
+- Routed Slices: 9,989 / 15,850 = 63.02%.
+- Slice LUTs: 26,530 / 63,400 = 41.85%; registers: 19,428 /
+  126,800 = 15.32%; BRAM tiles: 35.5 / 135 = 26.30%;
+  DSP48E1: 68 / 240 = 28.33%.
+- Timing: WNS +0.607 ns, TNS 0, WHS +0.014 ns, THS 0.
+  All specified timing constraints were met.
+- The right-edge long streak was traced to a 15-bit signed Q4 ball u
+  coordinate left over from 1024-wide output; it is now 16 bits, with
+  a wider c0. A prior targeted render showed a round ball past x=1024.
+- For the far rail/pocket see-through, bg_sample now tests midpoints
+  between its eight ray steps and keeps rays crossing a pocket mouth
+  dark instead of showing the room floor. The floor colour was restored.
+  Per the user's request, this geometry change was NOT simulated after
+  editing. The new bitstream is built and programmed, but its visual
+  result still needs a board check.
+- Logic-only system regression previously finished with
+  SYSTEM_DONE errors=0. The candidate has been programmed with DONE=1.
+- The UART path was tested independently: a temporary C4-to-D4
+  loopback bitstream returned all 8 test bytes on COM5 exactly.
+  The 720p game bitstream was then restored. The game design has no
+  UART acknowledgment (UART_RXD_OUT is held high), so COM5 writes alone
+  cannot prove packet decoding. The user's observed aiming and locking
+  provide the functional board check.
+- The official Digilent Nexys A7 UART pins are C4 (PC to FPGA) and
+  D4 (FPGA to PC), matching constraints/nexys_a7.xdc.
 
-Physics validation
-------------------
-- All 43,940 generated RTL trace lines exactly match the golden trace.
-- The 13 physics scenes complete successfully.
-- Maximum physics frame latency is 6,886 cycles; average is 3,870 cycles.
-- The previous design was 6,054 cycles maximum, so staging adds 832 cycles
-  (13.7%). At 65 MHz the new maximum is about 105.9 us.
-- GAME and PRED state remain separate and numerical/operation ordering is
-  unchanged.
+Architecture and history
+------------------------
+- The 1280x1024 @ 60 Hz shared-clock attempt failed on 2026-11-18:
+  routed WNS -3.828 ns and TNS -3236.937 ns at 108 MHz. No SXGA
+  bitstream was generated. Its logs remain under build_sxga/.
+- Other work and experiments on 2026-11-19 are separate from that
+  11-18 timing failure. Do not describe them as the SXGA failure.
+- The older 1024x768 working-record physics build remains in
+  build_physics_opt/ (8,753 slices, WNS +0.210 ns); the older programmed
+  image is preserved at build_bram_impl/snooker_bram.bit and
+  build/snooker.bit. These are historical fallbacks, not the current
+  programmed release.
+- Physics uses local work_i/work_j records and staged BRAM
+  LOAD/CAPTURE/EXECUTE. GAME and PRED state banks and camera
+  work/commit banks remain separate.
+- The renderer uses one center background sample per pixel, one
+  line_setup instance, packed render slots, and sequential slot writes.
+  The 720p output uses line buffering instead of a full framebuffer.
 
-Physics architecture change
----------------------------
-- Each logical ball record is 225 bits: x, y, vx, vy, wx, wy, and spin are
-  seven 32-bit fields; active is one bit.
-- The two GAME/PRED state banks retain true-dual-port BRAM storage for the seven
-  numeric fields. The active bit uses the existing asynchronous FF mirror,
-  removing one mostly-empty RAMB18 from each bank.
-- BRAM lanes use write-first behavior based on the AMD UG901 coding template.
-- physics_core now has two local 225-bit records, work_i and work_j.
-- Reads are explicitly staged as LOAD -> CAPTURE -> EXECUTE. Partial updates are
-  applied to the working records and committed to BRAM separately.
-- Arithmetic no longer directly consumes the wide GAME/PRED bank selection or
-  read-after-write forwarding network.
-- The old previous-cycle and current-cycle 225-bit forward_word mux layers were
-  removed from the main arithmetic path.
-- The extra stages trade latency for less LUT logic, lower routing pressure, and
-  better timing margin.
+Next work
+---------
+- Keep the 720p bitstream and its reports separate from the historical
+  XGA builds. Reprogram build_720p/snooker_720p.bit after any board power
+  cycle before diagnosing controller behavior.
+- Check the far rail and pocket on the monitor; the latest geometry fix
+  has not been visually verified.
+- If controller behavior regresses, inspect
+  control_720p_events.log first. Aiming in mode 1 sends button value 10
+  with dx/dy; locking sends 9 then 8. Confirm the window is running
+  and COM5 is available before changing RTL.
+- Review DRC warnings before calling this a final hardware release,
+  especially CFGBVS/CONFIG_VOLTAGE and RAMB async-control advisories.
 
-Comparison with immediate pre-change XGA routed build
------------------------------------------------------
-The comparison baseline is build/util_recovered.rpt and build/util_hier.rpt,
-not the older programmed build_bram_impl bitstream.
-
-                         Baseline       Working record       Difference
-  Slices                    8,740                 8,753              +13
-  LUTs                     21,740                21,174             -566
-  FFs                      18,551                18,515              -36
-  Physics LUTs              8,366                 7,855             -511
-  RAMB36                       32                    32                0
-  RAMB18                        7                     5               -2
-  DSPs                         39                    39                0
-  Setup WNS                +0.033 ns             +0.210 ns      +0.177 ns
-  Max physics latency       6,054                 6,886             +832
-
-Interpretation:
-- The wide state/forwarding refactor is effective: LUTs, physics LUTs, RAMB18,
-  and timing all improve.
-- Physical Slice count is essentially flat (+13) because the added working FFs
-  and changed LUT/FF packing offset the LUT reduction.
-- This is a routed, timing-clean candidate, but it is not yet a programmed or
-  full-board-validated release.
-
-Files changed for the physics optimization
-------------------------------------------
-- rtl/physics_state_ram.sv
-  - Stores only seven 32-bit numeric lanes in BRAM.
-  - Uses per-lane write-first synchronous outputs.
-- rtl/physics_core.sv
-  - Adds work_i/work_j records and LOAD/CAPTURE stages.
-  - Updates working records during partial writes.
-  - Removes the wide forward_word bypass network from arithmetic inputs.
-- scripts/synth_physics_opt.tcl
-  - Runs synthesis, opt, place, phys-opt, route, utilization, timing, DRC, and
-    checkpoint generation into build_physics_opt/ without generating a bitstream.
-- scripts/run_physics_opt_background.ps1
-  - Runs physics simulation and exact golden-trace comparison before allowing
-    implementation to start.
-
-Previously completed renderer/system work
------------------------------------------
-- Replaced four background samples per pixel with one center sample.
-- Removed the duplicate line_setup instance.
-- Replaced duplicated renderer slot FF banks with one packed render_slot_t
-  interface and sequential slot writes.
-- Kept GAME/PRED physics banks separate because prediction must not modify live
-  game state.
-- Kept camera work/commit banks separate to prevent frame tearing.
-- Converted timing and projection constants to 1024x768.
-- Fixed line_setup XGA horizontal center from 400 to 512.
-- Widened low-view vertical projection fields from signed 14-bit to 15-bit.
-- Set UART_CLKS_PER_BIT=564 for 65 MHz / 115200 baud.
-- Reset now waits for physics busy to deassert after BRAM initialization.
-- Board LED/seven-segment status logic is tied off while VGA remains active.
-
-Rollback validation (2026-11-18)
---------------------------------
-- Active rtl/ scan found no residual 1280, 108_000_000, 938, or SXGA tokens.
-- tb_gate completed with TB_GATE PASS using the restored 48-cycle divider.
-- The complete RTL set plus tb_system compiled and elaborated successfully in
-  Vivado Simulator 2026.1. The only elaboration warning was the pre-existing
-  unconnected gate_a_ok port in sim/tb_system.sv.
-- build/snooker.bit SHA-256 matches build_bram_impl/snooker_bram.bit:
-  708878b921eb7b64f371e597d2bdf90ff544bb68f6c11f6b687e3edae7700a7f.
-
-Known-good programmed release
------------------------------
-- Bitstream: build_bram_impl/snooker_bram.bit
-- Restored active copy: build/snooker.bit
-- Pre-restore build/snooker.bit was preserved as
-  build/snooker_pre_restore_20261118.bit.
-- Reports: build_bram_impl/util_recovered.rpt,
-  build_bram_impl/timing_recovered.rpt, build_bram_impl/drc_recovered.rpt
-- Routed resources recorded in the previous handoff: 8,564 slices, 21,828 LUTs,
-  18,549 FFs, 35.5 BRAM tiles, and 39 DSPs.
-- Setup WNS was +0.006 ns and JTAG reported DONE=1.
-- This bitstream predates the working-record physics optimization.
-
-Recommended next steps
-----------------------
-1. Run the full system, referee, quick, camera, and VGA regressions against the
-   working-record RTL; physics-only regression has already passed.
-2. Review the 80 DRC warnings, especially CFGBVS/CONFIG_VOLTAGE and RAMB18 async
-   control warnings.
-3. If all regressions pass, generate a separate candidate bitstream from
-   build_physics_opt/routed.dcp or a clean reproducible build. Do not overwrite
-   the known-good programmed bitstream.
-4. Program the candidate and verify VGA output, COM5 mouse/UART control, GAME vs
-   PRED behavior, reset/initialization, and low-camera rendering on hardware.
-5. Preserve both report sets because the new result improves LUT/timing but not
-   Slice count and increases physics latency.
-
-Rejected/deferred approaches
-----------------------------
-- DSP48E1 PATTERN_DETECT does not replace a 225-bit bank/forwarding mux; it is
-  intended for DSP P-output pattern, saturation, rounding, and terminal-count
-  detection.
-- Unsafe multicycle constraints remain rejected; constraints must describe real
-  latency rather than hide violations.
-- Merging GAME and PRED banks remains rejected because prediction would corrupt
-  or stall live physics state.
-- Merging camera work/commit banks remains rejected because partial updates can
-  tear.
-- A framebuffer/two-clock architecture remains an option only if the shared
-  65 MHz render/game clock becomes limiting.
-
-References used
----------------
