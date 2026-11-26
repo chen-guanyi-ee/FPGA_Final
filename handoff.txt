@@ -1,22 +1,22 @@
 FPGA Snooker Handoff
 ====================
 
-Current state (2026-11-22, Asia/Taipei)
+Current state (2026-11-26, Asia/Taipei)
 ---------------------------------------
 - Board: Nexys A7-100T (xc7a100tcsg324-1).
-- Active RTL and last programmed image: 1280x720 @ 60 Hz candidate.
+- Active RTL and last programmed image: area-optimized 1280x720 @ 60 Hz
+  build under build_720p_opt/.
   The game/render clock is 65 MHz; VGA output is 74.25 MHz, with two
   line BRAM buffers between the clock domains.
-- Bitstream: build_720p/snooker_720p.bit, rebuilt at 19:45 and programmed
-  over JTAG at 19:46 on 2026-11-22; DONE=1.
+- Bitstream: build_720p_opt/snooker_720p_opt.bit, generated from
+  build_720p_opt/routed.dcp (0 Errors / 0 Warnings) and programmed over
+  JTAG via scripts/program_720p_opt.tcl at 16:46 on 2026-11-26; DONE=1.
   This is volatile FPGA configuration, not a flash image.
-- PC controller: tools/pc_mouse.py on COM5. The control window was
-  relaunched with the current code. Python stderr is in
-  control_720p_stderr.log; input/packet events are in
-  control_720p_events.log.
-- The user previously confirmed horizontal aiming and locking. The
-  controller was restarted on COM5 after programming; the event log at
-  19:48:58 shows a lock click sending 9 -> 8.
+  The prior 2026-11-22 build remains preserved under build_720p/.
+- PC controller: tools/pc_mouse.py on COM5 (launched locally via
+  tools/start_control.ps1). Live aiming packets were confirmed in
+  control_720p_events.log at 16:56:00. Python stderr is in
+  control_720p_stderr.log.
 
 Controller behavior and root cause
 ----------------------------------
@@ -31,7 +31,7 @@ Controller behavior and root cause
   hold of at least 300 ms, activates aim. A shorter click with less
   movement sends a 30 ms left pulse for lock. Enter is an alternate lock
   key. Native Button 3 remains bound for systems that deliver it.
-- The controller now starts in mode 1 ("aim only"), so horizontal motion
+- The controller starts in mode 1 ("aim only"), so horizontal motion
   rotates the aim immediately. Press M to cycle through mode 2 (tip
   only), mode 0 (tip then aim at the edge), and back to mode 1.
 - The actual FPGA double-click arbitration is 27,000,000 / 65,000,000
@@ -40,35 +40,73 @@ Controller behavior and root cause
 - Do not reduce the 300 ms click/hold threshold without checking real
   left-click events: the prior 60 ms setting broke locking.
 
-720p implementation and validation
-----------------------------------
-- Routed checkpoint: build_720p/routed.dcp.
-- Reports: build_720p/util.rpt, timing.rpt, drc.rpt, power.rpt.
-- Routed Slices: 9,989 / 15,850 = 63.02%.
-- Slice LUTs: 26,530 / 63,400 = 41.85%; registers: 19,428 /
-  126,800 = 15.32%; BRAM tiles: 35.5 / 135 = 26.30%;
-  DSP48E1: 68 / 240 = 28.33%.
-- Timing: WNS +0.607 ns, TNS 0, WHS +0.014 ns, THS 0.
-  All specified timing constraints were met.
-- The right-edge long streak was traced to a 15-bit signed Q4 ball u
-  coordinate left over from 1024-wide output; it is now 16 bits, with
-  a wider c0. A prior targeted render showed a round ball past x=1024.
-- For the far rail/pocket see-through, bg_sample now tests midpoints
-  between its eight ray steps and keeps rays crossing a pocket mouth
-  dark instead of showing the room floor. The floor colour was restored.
-  Per the user's request, this geometry change was NOT simulated after
-  editing. The new bitstream is built and programmed, but its visual
-  result still needs a board check.
-- Logic-only system regression previously finished with
-  SYSTEM_DONE errors=0. The candidate has been programmed with DONE=1.
-- The UART path was tested independently: a temporary C4-to-D4
-  loopback bitstream returned all 8 test bytes on COM5 exactly.
-  The 720p game bitstream was then restored. The game design has no
-  UART acknowledgment (UART_RXD_OUT is held high), so COM5 writes alone
-  cannot prove packet decoding. The user's observed aiming and locking
-  provide the functional board check.
-- The official Digilent Nexys A7 UART pins are C4 (PC to FPGA) and
-  D4 (FPGA to PC), matching constraints/nexys_a7.xdc.
+2026-11-26 Deep area optimization (build_720p_opt/)
+---------------------------------------------------
+- Build script: scripts/build_720p_opt.tcl, scripts/bitstream_720p_opt.tcl,
+  scripts/program_720p_opt.tcl.
+- Routed checkpoint: build_720p_opt/routed.dcp.
+- Reports: build_720p_opt/util.rpt, util_hier.rpt, timing.rpt, drc.rpt,
+  power.rpt.
+- Routed utilization (includes post-11/22 peripherals u_spin, u_aim_report,
+  u_report, u_ps2, u_aim; 77 Bonded IOBs vs 56 in build_720p/):
+  - Routed Slices: 8,103 / 15,850 = 51.12% (was 9,989 = 63.02%, -1,886).
+  - Slice LUTs: 23,823 / 63,400 = 37.58% (was 26,530 = 41.85%, -2,707 net;
+    -4,618 LUTs across the 5 optimized modules).
+  - Slice Registers: 14,394 / 126,800 = 11.35% (was 19,428 = 15.32%,
+    -5,034 net; -6,812 FFs across the optimized modules).
+  - BRAM tiles: 21.5 / 135 = 15.93% (20 RAMB36 + 3 RAMB18; was 35.5 =
+    26.30%, -14.0 RAMB36).
+  - DSP48E1: 53 / 240 = 22.08% (was 68 = 28.33%, -15 net; -28 DSPs on
+    u_sfx + u_render, +13 from newer peripherals u_spin/u_aim/top_nexys).
+  - Timing: WNS +0.317 ns, TNS 0, WHS +0.010 ns, THS 0. All specified
+    timing constraints met.
+
+Summary of RTL optimizations implemented:
+1. rtl/bg_sample.sv (6,451 -> 3,773 LUTs, -41.5%; 334 -> 186 FFs):
+   - Replaced 17 parallel solid() + 17 near_pocket() instances with
+     divider-free 9-point box-crossing selection in Stage 1 (with 1 mm
+     rail-plane snapping when a cloth-exit step overshoots the 50 mm
+     cushion, preventing far-rail see-through) feeding 4 optimized solid()
+     units in Stage 2.
+   - Narrowed table indices to 6-bit (native LUT6 columns) and shared one
+     T_AC table between X and Y cushion strips.
+2. rtl/camera_proj.sv + rtl/ball_slots.sv + rtl/snooker_core.sv
+   (u_cam: 6,975 -> 2,326 FFs, -66.7%; 2,328 -> 1,687 LUTs, -27.5%):
+   - Replaced double-buffered w_proj[13]/d_proj[13] FF banks (4,914 FFs)
+     and 13:1 189-bit read mux with a ping-pong 32x189 Distributed RAM
+     declared as a plain bit-vector (logic [PROJ_W-1:0] proj_ram [0:31])
+     so Vivado infers LUTRAM (Vivado ignores ram_style on packed struct
+     arrays). commit_tick now flips 1-bit proj_rd_bank (gated by
+     proj_dirty) instead of copying 2,457 FFs. Moved w_fwd to LUTRAM.
+3. rtl/physics_core.sv + rtl/physics_state_ram.sv
+   (u_phys: 14 -> 0 RAMB36; 4,303 -> 2,288 FFs, -46.8%; 8,307 -> 7,124
+   LUTs, with u_mul 4,634 -> 3,304 LUTs):
+   - Split simultaneous i/j writes in P_PU2/P_I11 into two cycles and
+     merged both banks into a single-write-port 32x224 Distributed RAM
+     (RAM32M) with direct async rd0/rd1 x/y ports, removing all 14
+     mostly-empty RAMB36s, the 1,664-FF x/y mirror, and 4x225b write
+     registers.
+   - Replaced the 65-state one-hot 50-bit multiplier input mux with
+     registered 5-bit operand selectors (mul_a_sel, mul_b_sel) and shared
+     post-mux shift/negate.
+4. rtl/snooker_sfx.v (29 -> 4 DSP48E1, -86.2%; 1,561 -> 1,445 LUTs):
+   - Time-multiplexed all 29 sample multiplications (formerly 1 cycle per
+     1,354 clocks) onto a single shared signed 25x18 DSP48E1 + 45-bit
+     accumulator + single res_q saturator over 30 clocks per 48 kHz tick.
+5. rtl/renderer.sv (core DSPs: 17 -> 14):
+   - Removed dead 2x2 supersampling leftover by merging the 6 mutually-
+     exclusive Stage-5 lighting multipliers into 3 shared DSPs and one
+     bg5_r/g/b register stage.
+
+Verification completed (2026-11-26):
+- scripts/sim_sfx.sh: 67,200 samples, PASS bit-exact vs sfx_model.py.
+- tb_physics + tools/compare_trace.py: 13 scenes, 43,940 trace lines,
+  0 differ (TRACE MATCH); avg 3,870 cycles/frame.
+- tb_bg: BG_DONE unknown=0 (all probes match expected material/depth).
+- tb_camera_low: CAMERA_LOW_PASS.
+- tb_cam_track: TB_CAM_TRACK_DONE errors=0.
+- Updated sim/tb_camera_low.sv, sim/tb_cam_track.sv, sim/tb_system.sv for
+  the new camera_proj proj_rd_addr/proj_rd_data interface.
 
 Architecture and history
 ------------------------
@@ -80,26 +118,27 @@ Architecture and history
 - The older 1024x768 working-record physics build remains in
   build_physics_opt/ (8,753 slices, WNS +0.210 ns); the older programmed
   image is preserved at build_bram_impl/snooker_bram.bit and
-  build/snooker.bit. These are historical fallbacks, not the current
-  programmed release.
-- Physics uses local work_i/work_j records and staged BRAM
-  LOAD/CAPTURE/EXECUTE. GAME and PRED state banks and camera
-  work/commit banks remain separate.
-- The renderer uses one center background sample per pixel, one
-  line_setup instance, packed render slots, and sequential slot writes.
-  The 720p output uses line buffering instead of a full framebuffer.
+  build/snooker.bit. The pre-optimization 720p build is preserved in
+  build_720p/ (9,989 slices, WNS +0.607 ns).
+- Official Digilent Nexys A7 UART pins are C4 (PC to FPGA) and D4
+  (FPGA to PC), matching constraints/nexys_a7.xdc.
 
 Next work
 ---------
-- Keep the 720p bitstream and its reports separate from the historical
-  XGA builds. Reprogram build_720p/snooker_720p.bit after any board power
-  cycle before diagnosing controller behavior.
-- Check the far rail and pocket on the monitor; the latest geometry fix
-  has not been visually verified.
-- If controller behavior regresses, inspect
-  control_720p_events.log first. Aiming in mode 1 sends button value 10
-  with dx/dy; locking sends 9 then 8. Confirm the window is running
-  and COM5 is available before changing RTL.
+- Keep build_720p_opt/ separate from build_720p/ and historical XGA
+  builds. Reprogram build_720p_opt/snooker_720p_opt.bit after any board
+  power cycle before diagnosing controller behavior.
+- Visually verify the monitor output with build_720p_opt (especially far
+  rails, pocket mouths, ball projection/shadows, and audio SFX).
+- Next high-ROI area optimization candidates if further reduction is
+  desired:
+  1. u_cam/u_romb (10 RAMB36): depth 2304 exceeds 2048 by 256 entries,
+     forcing 4096x9 BRAM mode (~44% wasted). Splitting 2048+256 or
+     deriving r/rsv from s saves 5-7 RAMB36.
+  2. u_spin (rtl/spin_select.sv, 10 DSP48E1): uses 6 parallel 18x18
+     squarers (active 1 cycle per 650,000 clocks) + 2 constant *100
+     multipliers. Time-multiplexing + shift-add reduces this to 0-1 DSP.
 - Review DRC warnings before calling this a final hardware release,
   especially CFGBVS/CONFIG_VOLTAGE and RAMB async-control advisories.
+
 
