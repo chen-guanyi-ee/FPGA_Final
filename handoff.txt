@@ -1,24 +1,26 @@
-FPGA Snooker Handoff
 ====================
 
-Current state (2026-11-28, Asia/Taipei)
----------------------------------------
-- Board: Nexys A7-100T (xc7a100tcsg324-1).
-- Active RTL and last programmed image: area-optimized 1280x720 @ 60 Hz
-  build under build_720p_opt/.
-  The game/render clock is 65 MHz; VGA output is 74.25 MHz, with two
-  line BRAM buffers between the clock domains.
-- Bitstream: build_720p_opt/snooker_720p_opt.bit, generated from
-  build_720p_opt/routed.dcp (0 Errors / 0 Warnings) and programmed over
-  JTAG via scripts/program_720p_opt.tcl at 00:00 on 2026-11-28; DONE=1.
+Current state (2026-11-28 15:45, Asia/Taipei)
+---------------------------------------------
+- Board: Nexys A7-100T (xc7a100tcsg324-1), target monitor Dell P2319H.
+- Active RTL and last programmed image: **1600x900 @ 60 Hz** (Dell P2319H
+  native 16:9 VESA preset) dual-pixel build under `build_720p_opt/`.
+  A single MMCM (VCO 1080 MHz) generates exact 1:2 synchronous clocks:
+  **54.0 MHz** dual-pixel game/render clock (2 pixels/clock, 900 clks/line)
+  and **108.0 MHz** VGA output + single-copy 2-stage HUD clock (1800x1000,
+  +/+ sync), bridged by two 24-bit x 800 scanline BRAMs in `video_720p_out`.
+- Bitstream: `build_720p_opt/snooker_720p_opt.bit`, generated from
+  `build_720p_opt/routed.dcp` (0 Errors / 0 Warnings) and programmed over
+  JTAG via `scripts/program_720p_opt.tcl` at 15:41 on 2026-11-28; `DONE=1`.
   This is volatile FPGA configuration, not a flash image.
-  The prior 2026-11-22 build remains preserved under build_720p/.
-- PC controller: tools/pc_mouse.py on COM5 (launched directly in a
+  The prior 2026-11-22 720p build remains preserved under `build_720p/`.
+- PC controller: `tools/pc_mouse.py` on COM5 (launched directly in a
   visible PowerShell terminal via `python tools\pc_mouse.py COM5`, or
   `powershell -ExecutionPolicy Bypass -File tools\start_control.ps1`
-  when PowerShell script execution policy blocks `.ps1`). Live aiming
-  packets were confirmed in control_720p_events.log. Python stderr is
-  in control_720p_stderr.log.
+  when PowerShell script execution policy blocks `.ps1`). UART baud is
+  115200 (`UART_CLKS_PER_BIT = 469` at 54 MHz). Live aiming packets were
+  confirmed in `control_720p_events.log`. Python stderr is in
+  `control_720p_stderr.log`.
 
 Controller behavior and root cause
 ----------------------------------
@@ -36,34 +38,95 @@ Controller behavior and root cause
 - The controller starts in mode 1 ("aim only"), so horizontal motion
   rotates the aim immediately. Press M to cycle through mode 2 (tip
   only), mode 0 (tip then aim at the edge), and back to mode 1.
-- The actual FPGA double-click arbitration is 27,000,000 / 65,000,000
+- The actual FPGA double-click arbitration is 22,400,000 / 54,000,000
   = about 415 ms after a single click before it enters MEASURE. Some
   older tool text still says about 250 ms.
 - Do not reduce the 300 ms click/hold threshold without checking real
   left-click events: the prior 60 ms setting broke locking.
 
-2026-11-26 / 2026-11-28 Deep area optimization (build_720p_opt/)
-----------------------------------------------------------------
-- Build script: scripts/build_720p_opt.tcl, scripts/bitstream_720p_opt.tcl,
-  scripts/program_720p_opt.tcl.
-- Routed checkpoint: build_720p_opt/routed.dcp.
-- Reports: build_720p_opt/util.rpt, util_hier.rpt, timing.rpt, drc.rpt,
-  power.rpt.
-- Routed utilization (includes post-11/22 peripherals u_spin, u_aim_report,
-  u_report, u_ps2, u_aim; 77 Bonded IOBs vs 56 in build_720p/):
-  - Routed Slices: 7,347 / 15,850 = 46.35% (was 8,103 on 11/26 and 9,989
-    in build_720p/; -756 vs 11/26, -2,642 vs build_720p/).
-  - Slice LUTs: 21,241 / 63,400 = 33.50% (was 23,823 on 11/26 and 26,530
-    in build_720p/; -2,582 vs 11/26, -5,289 net vs build_720p/).
-  - Slice Registers: 14,504 / 126,800 = 11.44% (was 14,394 on 11/26 and
-    19,428 in build_720p/; -4,924 net vs build_720p/).
-  - BRAM tiles: 39.5 / 135 = 29.26% (38 RAMB36 + 3 RAMB18; was 21.5 on
-    11/26, +18 RAMB36 for 17-point pocket 2D BRAM lookup in u_bg).
-  - DSP48E1: 53 / 240 = 22.08% (unchanged vs 11/26; was 68 in build_720p/).
-  - Timing: WNS +0.195 ns, TNS 0, WHS +0.009 ns, THS 0. All specified
-    timing constraints met.
+2026-11-28 1600x900 Dual-Pixel + Visual Quality & Slice Optimization (build_720p_opt/)
+--------------------------------------------------------------------------------------
+- Build scripts: `scripts/build_720p_opt.tcl`, `scripts/bitstream_720p_opt.tcl`,
+  `scripts/program_720p_opt.tcl` (output remains under `build_720p_opt/`).
+- Routed checkpoint: `build_720p_opt/routed.dcp`.
+- Reports: `build_720p_opt/util.rpt`, `util_hier.rpt`, `timing.rpt`, `drc.rpt`,
+  `power.rpt`.
+- Routed utilization (1600x900p60 dual-pixel + all visual upgrades):
+  - Routed Slices: 7,674 / 15,850 = 48.42% (was 6,560 in 720p single-pixel
+    line-buffer opt, 7,347 on 11/28 00:00, and 9,989 in original `build_720p/`;
+    still -2,315 Slices vs original 720p despite 1.56x higher pixel count!).
+  - Slice LUTs: 23,409 / 63,400 = 36.92% (23,120 Logic, 218 LUTRAM, 71 SRL).
+  - Slice Registers: 14,107 / 126,800 = 11.13%.
+  - BRAM tiles: 92.5 / 135 = 68.52% (80 RAMB36 + 25 RAMB18).
+  - DSP48E1: 58 / 240 = 24.17%.
+  - Timing: 54 MHz `clk_unbuf` WNS +0.105 ns / WHS +0.016 ns (37,837 endpoints);
+    108 MHz `pix_unbuf` WNS +0.102 ns / WHS +0.072 ns (304 endpoints);
+    TNS 0, THS 0. All specified timing constraints met.
 
-Summary of RTL optimizations implemented:
+Summary of 2026-11-28 afternoon RTL & visual upgrades:
+1. 1600x900 @ 60 Hz Dual-Pixel Pipeline (`top_nexys.sv`, `vga_timing.sv`,
+   `video_720p_out.sv`, `camera_proj.sv`, `renderer.sv`, `hud.sv`):
+   - Single MMCM generates synchronous 54 MHz render + 108 MHz VGA clocks.
+   - `renderer.sv` renders 2 pixels/clock (even/odd lanes) sharing all lookup
+     tables via True Dual-Port BRAM (`rom_shade`, `rom_gamma`, `rom_cue3d`,
+     `rom_cuetop`, `rom_wood`, plus single-port `rom_bgroom`).
+   - `hud.sv` runs single-copy on 108 MHz `pix_clk` with 2-stage pipeline,
+     updated for 1600x900 coordinates, and old flat 2D trapezoid cue removed.
+2. Single-Pipeline Ping-Pong Line-Buffer Ball Rasterizer (`ball_slots.sv` +
+   `renderer.sv`):
+   - Replaced the 8 parallel slot evaluators in `renderer.sv` (~1,480 FFs +
+     ~1,400 LUTs saved in 720p) with a single back-to-front outward-walking
+     rasterizer writing into even/odd ping-pong BRAM line buffers (Port A
+     READ_FIRST auto-clear). Removes the 8-ball-per-scanline overflow limit.
+3. Visual quality upgrades & bug fixes (`tools/gen_roms.py`, `renderer.sv`,
+   `line_setup.sv`, `bg_sample.sv`, `camera_proj.sv`):
+   - **Ball shading (`rom_shade.mem`, 128x128 x 18b TDP)**: Clamped rim normals
+     for `rr > 0.96`, removed harsh Fresnel rim halo (`fres = 0`), tamed cloth
+     bounce (`0.06`), and removed broad `ndh^16` lobe (eliminates upper-middle
+     desaturated banding rings on 4-bit VGA).
+   - **6-level soft ball shadows**: 3-bit smooth shadow gradient in line buffer
+     using shift-add attenuation (replaces 2 hard concentric rings).
+   - **Cloth, rail AO & wood/room**: Removed leftover `tr[11:2]` (>>2) bug and
+     blocky `u_lx/u_ly/u_noise` grids; added fine 1-pixel wool baize micro-nap
+     grain, 3-step cushion-edge ambient occlusion shadow (within 36 mm of all
+     4 rails), softened chalk baulk/D-arc line color, mahogany wood-grain
+     beveled rail ROM (`rom_wood.mem`), and dark billiard-hall room gradient
+     ROM (`rom_bgroom.mem`).
+   - **3D BRAM cue stick**: Pre-rendered 64x160 3D perspective cue sprite in
+     first-person (`rom_cue3d.mem`, positioned behind cue ball at v=740..899)
+     and tapered cylindrical 3D cue + drop shadow in top-down (`rom_cuetop.mem`).
+   - **Analytic GPU `fwidth()` line widths (`line_setup.sv`, `rom_ac.mem` 72b)**:
+     Added vertical `ty` (mm/scanline) to `rom_ac.mem` and computed
+     `max(1.5 mm, 0.875 * max(|dd/du|, |dd/dv|))` for baulk line, D-arc, and
+     prediction lines so lines never break at shallow angles/distances.
+   - **Unified prediction line (`seg[4] -> seg[3]`)**: Removed redundant 400 mm
+     fixed white aim line (`seg[0]`) that poked through balls; unified into
+     collision-stopped `pred1` (with aim fallback only while computing), saving
+     412 FFs and 58 Slices.
+4. Additional Slice-first hardware optimizations (all bit-exact verified):
+   - `rtl/physics_state_ram.sv`: Moved `a_dout`/`b_dout` back to synchronous
+     BRAM (14 RAMB18), keeping only 64-bit async `rd0/rd1` x/y in LUTRAM.
+   - `rtl/cordic_core.sv`: Time-multiplexed 4 parallel 40-bit barrel shifters
+     onto 1 shared shifter/ALU (830 -> 563 LUTs, 100% bit-exact).
+   - `rtl/snooker_sfx.v`: Moved 30-step coef mux to 1 RAMB18 ROM and enabled
+     DSP on hit-amplitude multiplies (1,444 -> 1,264 LUTs, 100% bit-exact).
+   - `rtl/spin_select.sv`: Cached `x2/y2` and time-multiplexed 4 squarers onto
+     1 DSP.
+   - `rtl/bg_sample.sv` + `tools/gen_pocket_rom.py`: Folded `in_ring()` into
+     `rom_ring.mem` (1 RAMB36 per lane).
+
+Verification completed (2026-11-28):
+- `tb_spin_select`: TB_SPIN_SELECT_DONE errors=0.
+- `tb_snooker_sfx` + `sim/sfx_real/compare_rtl.py`: 67,200 samples, PASS bit-exact.
+- `tb_bg`: BG_DONE unknown=0.
+- `tb_physics` + `tools/compare_trace.py`: 13 scenes, 43,940 lines, 0 differ
+  (TRACE MATCH) with BRAM `physics_state_ram` and 1-shifter `cordic_core`.
+- `tb_camera_low`: CAMERA_LOW_PASS.
+- 1600x900 dual-pixel full-frame simulation (`sim/out/verify_all/tb_render_1600.sv`):
+  CAPTURED `frame1600_fp.ppm` (`x_cnt=0, overflow=0`), visually verified in
+  `sim/out/verify_all/frame1600_fp_v2.png`.
+
+Earlier 2026-11-26 / 2026-11-27 Deep area optimization summary:
 1. rtl/bg_sample.sv + rtl/rom_tdp.sv + tools/gen_pocket_rom.py
    (6,451 -> 3,773 -> 1,764 LUTs, -72.7% vs original, -53.2% vs 11/26;
    401 FFs; 18 RAMB36):
@@ -140,25 +203,16 @@ Architecture and history
 
 Next work
 ---------
-- Keep build_720p_opt/ separate from build_720p/ and historical XGA
-  builds. Reprogram build_720p_opt/snooker_720p_opt.bit after any board
+- Keep `build_720p_opt/` separate from `build_720p/` and historical XGA
+  builds. Reprogram `build_720p_opt/snooker_720p_opt.bit` after any board
   power cycle before diagnosing controller behavior.
-- Visually verify the monitor output with build_720p_opt (especially far
-  rails, pocket mouths, ball projection/shadows, and audio SFX).
-- Next high-ROI Slice-first optimization candidates if further reduction
-  is desired (BRAM/DSP are plentiful at 29.3% / 22.1%):
-  1. u_phys/u_state (rtl/physics_state_ram.sv, 1,095 LUTs incl. 396
-     LUTRAM): moving back from Distributed RAM to synchronous BRAM can
-     reclaim ~1,000+ LUTs (~350 Slices) at the cost of BRAM.
-  2. u_sfx (rtl/snooker_sfx.v, 1,444 LUTs): remove `(* use_dsp = "no" *)`
-     on the two hit-amplitude multipliers and move the 30-step coefficient
-     mux into 1 RAMB18 ROM (~300-500 LUTs saved).
-  3. u_spin (rtl/spin_select.sv, 581 LUTs, 10 DSP48E1): time-multiplexing
-     the 6 parallel squarers onto 1 DSP saves ~250-350 LUTs + 9 DSPs.
-  (Note: u_cam/u_romb only uses 106 LUTs; splitting it saves BRAM only,
-  not Slices.)
+- Visually verify the 1600x900 @ 60 Hz output on Dell P2319H (run OSD
+  "Auto Adjust" if VGA phase/position is slightly off), checking micro-nap
+  cloth, rail AO shadows, unified prediction line, 3D cue stick, and audio SFX.
+- Note: `sim/tb_line720.sv` and `sim/tb_system.sv` still reference the older
+  720p / 4-segment / `slot_we` / `u_phys.x` testbench hooks if those older
+  full-system testbenches are re-run in the future.
 - Review DRC warnings before calling this a final hardware release,
   especially CFGBVS/CONFIG_VOLTAGE and RAMB async-control advisories.
-
 
 
