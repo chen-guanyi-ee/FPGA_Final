@@ -4,8 +4,9 @@ unfixed bugs
 遠方球洞邊邊綠色球框還是有部分被棕色吞掉，感覺不是從17層往上加能解決的，因為像是三顆棕色1/4圓，可能是某種算法edge case bug
 白球移動階段如果回到螢幕位置下方，還沒脫離螢幕但中心已經來離開螢幕球就會消失，其他球不確定是否有同樣問題，感覺要多幾行額外運算?
 瞄準階段 如果球依著球框，不會被高起來的球框遮住，跟優先級有關。
+擊球完的旋轉動畫可以再慢一倍
 
-Current state (2026-11-29 19:46, Asia/Taipei)
+Current state (2026-11-29 22:13, Asia/Taipei)
 ---------------------------------------------
 - Board: Nexys A7-100T (xc7a100tcsg324-1), target monitor Dell P2319H.
 - Active RTL and latest bitstream: **1920x1080 @ 60 Hz Full HD, full 15-red snooker (22 balls)**
@@ -17,9 +18,9 @@ Current state (2026-11-29 19:46, Asia/Taipei)
   and **148.500 MHz** VGA output + single-copy 3-stage HUD clock, bridged by
   two 24-bit x 960 scanline BRAMs in `video_720p_out`.
 - Bitstream: `build_1080p/snooker_1080p.bit`, generated from
-  `build_1080p/routed.dcp` (0 Errors / 0 Warnings) and programmed over JTAG
-  via `scripts/program_1080p.tcl` at 19:46 on 2026-11-29 (`End of startup
-  status: HIGH`). This is volatile FPGA configuration, not flash.
+  `build_1080p/routed.dcp` (22:13 build; ready to program over JTAG via
+  `scripts/program_1080p.tcl` — note: volatile FPGA configuration, not flash;
+  board was last programmed with the 19:46 build).
   Prior 1600x900 (`build_720p_opt/`) and 720p (`build_720p/`) builds remain
   preserved as fallbacks.
 - PC controller: `tools/pc_mouse.py` on COM5 (launched directly in a
@@ -52,18 +53,31 @@ Controller behavior and root cause
 - Routed checkpoint: `build_1080p/routed.dcp`.
 - Reports: `build_1080p/util.rpt`, `util_hier.rpt`, `timing.rpt`, `drc.rpt`,
   `power.rpt`.
-- Routed utilization (1920x1080p60 dual-pixel + 15-red 22-ball + visual/camera/raycast upgrades):
-  - Routed Slices: **8,782 / 15,850 = 55.41%**.
-  - Slice LUTs: 27,539 / 63,400 = 43.44% (27,000 Logic, 408 LUTRAM, 131 SRL; -479 LUTs vs 19:09 build after disabling `felt_nap`).
-  - Slice Registers: 15,894 / 126,800 = 12.53%.
-  - BRAM tiles: 100 / 135 = 74.07% (87 RAMB36 + 26 RAMB18).
-  - DSP48E1: 62 / 240 = 25.83%.
-  - On-chip Power: ~0.66 W (Junction ~28 C).
-  - Timing:
-    - 74.250 MHz `clk_unbuf`: WNS +0.001 ns / WHS +0.023 ns (41,106 endpoints), TNS 0, THS 0.
-    - 148.500 MHz `pix_unbuf`: WNS -0.015 ns / TNS -0.021 ns (2 of 428 endpoints), WHS +0.025 ns, THS 0.
+- Routed utilization (1920x1080p60 dual-pixel + 15-red 22-ball + shared-bg/low-freq opt):
+  - Routed Slices: **8,148 / 15,850 = 51.41%** (-634 Slices vs 19:46 build).
+  - Slice LUTs: **24,816 / 63,400 = 39.14%** (24,301 Logic, 408 LUTRAM, 107 SRL; -2,723 LUTs vs 19:46 build).
+  - Slice Registers: **15,015 / 126,800 = 11.84%** (-879 FFs).
+  - BRAM tiles: **81.5 / 135 = 60.37%** (68 RAMB36 + 27 RAMB18; -18.5 tiles / -19 RAMB36).
+  - DSP48E1: **55 / 240 = 22.92%** (-7 DSPs).
+  - On-chip Power: **0.613 W** (Junction 27.8 C).
+  - Timing (ALL user constraints met):
+    - 74.250 MHz `clk_unbuf`: **WNS +0.028 ns / WHS +0.055 ns** (39,441 endpoints), TNS 0, THS 0.
+    - 148.500 MHz `pix_unbuf`: **WNS +0.007 ns / WHS +0.022 ns** (385 endpoints), TNS 0, THS 0.
 
 Summary of 2026-11-29 RTL, PPA & visual upgrades:
+-1. 22:13 Shared-background & low-frequency dual-pixel PPA optimization + timing closure:
+   - `rtl/renderer.sv`: Collapsed 2x `bg_sample` into a single shared `u_bg` per even/odd
+     pixel pair (2px horizontal table/pocket background, saving 19 RAMB36 + ~1,760 LUTs) and
+     shared 1x low-frequency lighting (`rom_lx`/`rom_ly` single-port), rail AO, pocket hole
+     depth/brass glint (`qa_2`/`qb_2`), wood grain (`rom_wood` single-port + 1x wood lighting),
+     and Stage 5->6 background lighting. Balls, ball contact shadows, prediction lines, 3D/top
+     cue, gamma, 4x4 Bayer dithering, and HUD remain full per-pixel 1920x1080.
+   - `rtl/board_status.sv`: Registered `spin_x`/`spin_y` (`spin_x_r`/`spin_y_r`) at input to
+     break the 16-level `u_spin` -> `u_status/nib_reg` combinational path, closing both
+     74.25 MHz and 148.5 MHz clocks with 0 failing endpoints.
+   - Verified in full 1920x1080 dual-view RTL simulation (`sim/out/verify_all/tb_render_1080_opt.sv`:
+     `frame1080_opt_fp.png`, `frame1080_opt_top.png`, `frame1080_opt_zoom_pockets.png`;
+     `x_cnt=0, overflow=0`).
 0. 19:46 Aiming speed & 148.5 MHz VGA signal-integrity polish:
    - Slowed aiming rotation speed to **1/2.5 (0.4x)**:
      `cue_controller.sv` `GAIN_PSI = 477218` (0.04 deg/count, was 1193046),
@@ -160,7 +174,3 @@ Architecture and history
   - `build_sxga/`: 2026-11-18 failed 108 MHz SXGA attempt (WNS -3.828 ns).
 - Official Digilent Nexys A7 UART pins are C4 (PC to FPGA) and D4
   (FPGA to PC), matching `constraints/nexys_a7.xdc`.
- 
-
-
-
