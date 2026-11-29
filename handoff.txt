@@ -1,11 +1,15 @@
 FPGA Snooker Handoff
-====================
 
-Current state (2026-11-29 12:28, Asia/Taipei)
+unfixed bugs
+遠方球洞邊邊綠色球框還是有部分被棕色吞掉，感覺不是從17層往上加能解決的，因為像是三顆棕色1/4圓，可能是某種算法edge case bug
+白球移動階段如果回到螢幕位置下方，還沒脫離螢幕但中心已經來離開螢幕球就會消失，其他球不確定是否有同樣問題，感覺要多幾行額外運算?
+瞄準階段 如果球依著球框，不會被高起來的球框遮住，跟優先級有關。
+
+Current state (2026-11-29 19:46, Asia/Taipei)
 ---------------------------------------------
 - Board: Nexys A7-100T (xc7a100tcsg324-1), target monitor Dell P2319H.
-- Active RTL and latest bitstream: **1920x1080 @ 60 Hz Full HD** (Dell P2319H
-  native panel, CEA-861 `2200x1125`, +/+ sync) dual-pixel build under
+- Active RTL and latest bitstream: **1920x1080 @ 60 Hz Full HD, full 15-red snooker (22 balls)**
+  (Dell P2319H native panel, CEA-861 `2200x1125`, +/+ sync) dual-pixel build under
   `build_1080p/`.
   A single MMCM (VCO 742.5 MHz, `CLKFBOUT_MULT_F = 37.125`, `DIVCLK = 5`)
   generates exact 1:2 synchronous clocks with 0.000% frequency error:
@@ -13,8 +17,9 @@ Current state (2026-11-29 12:28, Asia/Taipei)
   and **148.500 MHz** VGA output + single-copy 3-stage HUD clock, bridged by
   two 24-bit x 960 scanline BRAMs in `video_720p_out`.
 - Bitstream: `build_1080p/snooker_1080p.bit`, generated from
-  `build_1080p/routed.dcp` (0 Errors / 0 Warnings). Program over JTAG via
-  `scripts/program_1080p.tcl`. This is volatile FPGA configuration, not flash.
+  `build_1080p/routed.dcp` (0 Errors / 0 Warnings) and programmed over JTAG
+  via `scripts/program_1080p.tcl` at 19:46 on 2026-11-29 (`End of startup
+  status: HIGH`). This is volatile FPGA configuration, not flash.
   Prior 1600x900 (`build_720p_opt/`) and 720p (`build_720p/`) builds remain
   preserved as fallbacks.
 - PC controller: `tools/pc_mouse.py` on COM5 (launched directly in a
@@ -47,19 +52,27 @@ Controller behavior and root cause
 - Routed checkpoint: `build_1080p/routed.dcp`.
 - Reports: `build_1080p/util.rpt`, `util_hier.rpt`, `timing.rpt`, `drc.rpt`,
   `power.rpt`.
-- Routed utilization (1920x1080p60 dual-pixel + full visual upgrades):
-  - Routed Slices: **7,908 / 15,850 = 49.89%** (vs 7,674 in 1600x900 and
-    9,989 in original 720p, despite 2.25x higher pixel count than 720p!).
-  - Slice LUTs: 24,606 / 63,400 = 38.81% (24,257 Logic, 218 LUTRAM, 131 SRL).
-  - Slice Registers: 14,660 / 126,800 = 11.56%.
-  - BRAM tiles: 101 / 135 = 74.81% (88 RAMB36 + 26 RAMB18).
-  - DSP48E1: 61 / 240 = 25.42%.
+- Routed utilization (1920x1080p60 dual-pixel + 15-red 22-ball + visual/camera/raycast upgrades):
+  - Routed Slices: **8,782 / 15,850 = 55.41%**.
+  - Slice LUTs: 27,539 / 63,400 = 43.44% (27,000 Logic, 408 LUTRAM, 131 SRL; -479 LUTs vs 19:09 build after disabling `felt_nap`).
+  - Slice Registers: 15,894 / 126,800 = 12.53%.
+  - BRAM tiles: 100 / 135 = 74.07% (87 RAMB36 + 26 RAMB18).
+  - DSP48E1: 62 / 240 = 25.83%.
   - On-chip Power: ~0.66 W (Junction ~28 C).
   - Timing:
-    - 74.250 MHz `clk_unbuf`: WNS +0.001 ns / WHS +0.018 ns (38,304 endpoints), TNS 0, THS 0.
-    - 148.500 MHz `pix_unbuf`: WNS +0.110 ns / WHS +0.092 ns (371 endpoints), TNS 0, THS 0.
+    - 74.250 MHz `clk_unbuf`: WNS +0.001 ns / WHS +0.023 ns (41,106 endpoints), TNS 0, THS 0.
+    - 148.500 MHz `pix_unbuf`: WNS -0.015 ns / TNS -0.021 ns (2 of 428 endpoints), WHS +0.025 ns, THS 0.
 
 Summary of 2026-11-29 RTL, PPA & visual upgrades:
+0. 19:46 Aiming speed & 148.5 MHz VGA signal-integrity polish:
+   - Slowed aiming rotation speed to **1/2.5 (0.4x)**:
+     `cue_controller.sv` `GAIN_PSI = 477218` (0.04 deg/count, was 1193046),
+     `aim_accum.sv` / `snooker_core.sv` `AIM_GAIN_INIT = 48909` (was 122272);
+     synced `sim/tb_shot_flow.sv`, `sim/tb_system.sv`, `sim/tb_aim.sv`.
+   - Disabled 1-pixel `felt_nap` hash in `renderer.sv` (`nap_mode_1 <= 2'd0`)
+     to remove the high-frequency alternating pixel noise that beats with
+     analog VGA ADCs, and added `SLEW FAST` + `IOB TRUE` on all 14 VGA ports
+     in `constraints/nexys_a7.xdc` for crisp, zero-skew 148.5 MHz edges.
 1. Full HD 1920x1080 @ 60 Hz Dual-Pixel Upgrade (`top_nexys.sv`, `vga_timing.sv`,
    `video_720p_out.sv`, `line_setup.sv`, `camera_proj.sv`, `ball_slots.sv`,
    `renderer.sv`, `hud.sv`, `tools/constants.py`, `tools/gen_roms.py`):
@@ -105,10 +118,35 @@ Summary of 2026-11-29 RTL, PPA & visual upgrades:
    `rom_noise.mem` (and `rom_noise` from `gen_roms.py`), intermediate `.ppm`
    captures, temporary `.pb`/`.tcl`/backup `.jou` files.
 
+5. 2026-11-29 19:09 Gameplay, 15-Red & Lighting Upgrades:
+   - **Full 15-Red Snooker (`N_BALLS = 22`, 5-bit ball IDs)**: Upgraded
+     `constants.py`, `snooker_pkg.sv`, `physics_state_ram.sv` (64x224 BRAM),
+     `physics_core.sv`, `referee.sv` (reds 1..15, colours 16..21, `NONE=31`),
+     `game_ctrl.sv`, `camera_proj.sv`, `ball_slots.sv`, `hud.sv`, `snooker_core.sv`.
+   - **Deeper Shadows & Flat-Spectrum 1 mm Wool Felt Grain**:
+     - Rail AO deepened to level 6 (18.75% undercut) across 62 mm (`renderer.sv`).
+     - Ball-to-table contact shadow deepened to 7 levels (12.5% core umbra) with
+       overlapping rail+ball AO boost (`ball_slots.sv`, `renderer.sv`).
+     - Table-to-ball lower-hemisphere contact AO (`0.17 -> 0.03` linear) baked
+       into `rom_shade.mem` (`gen_roms.py`).
+     - Pipelined Stage 1->2 non-linear 1 mm wool felt micro-grain (zero tiles,
+       zero stripes, distance-attenuated for zero Moire) + Stage 2 `brass_gl`.
+   - **Unified Single-Mechanism White Prediction Line**: Replaced the 400 mm
+     `w_seg0` stub in `camera_proj.sv` with a 60 Hz exact geometric raycast
+     (4 cushions + 21 object balls); `game_ctrl.sv` no longer aborts mid-run on
+     `ver_stale` so `pred2` stays live while rotating.
+   - **Smooth Polar Camera Transition (Option A)**: Exported `atan2` angle `ang`
+     from `cordic_core.sv`/`cordic_arb.sv`. When a shot ends (`in_aim` 0->1 in
+     first-person view), `camera_proj.sv` scans for the nearest active object
+     ball, auto-sets `cue_controller.psi`, and smoothly orbits + zooms in to
+     `BACK = 560 mm` (~0.75 s), yielding immediately on `user_aim_act`.
+
 Verification completed (2026-11-29):
-- 1920x1080 dual-pixel full-frame RTL simulation (`sim/out/verify_all/tb_render_1080.sv`):
+- 1920x1080 15-red dual-pixel full-frame RTL simulation (`sim/out/verify_all/tb_render_1080.sv`):
   CAPTURED `frame1080_fp.ppm` (`x_cnt=0, overflow=0`), visually verified in
-  `sim/out/verify_all/frame1080_fp_v2.png` and `frame1080_balls_crop.png`.
+  `sim/out/verify_all/frame1080_fp_v4.png`.
+- 22-ball camera raycast & polar transition unit test (`sim/tb_cam_trans_ray.sv`):
+  `ALL_TESTS_PASSED`.
 - Earlier unit/regression checks (`tb_physics` 43,940-line trace match,
   `tb_snooker_sfx` bit-exact, `tb_spin_select`, `tb_bg`, `tb_camera_low`,
   `tb_cam_track`) remain valid (physics/SFX/spin untouched since 2026-11-28).
@@ -122,6 +160,7 @@ Architecture and history
   - `build_sxga/`: 2026-11-18 failed 108 MHz SXGA attempt (WNS -3.828 ns).
 - Official Digilent Nexys A7 UART pins are C4 (PC to FPGA) and D4
   (FPGA to PC), matching `constraints/nexys_a7.xdc`.
+ 
 
 
 
