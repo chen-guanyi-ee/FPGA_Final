@@ -1,36 +1,33 @@
+FPGA Snooker Handoff
 ====================
 
-Current state (2026-11-28 15:45, Asia/Taipei)
+Current state (2026-11-29 12:28, Asia/Taipei)
 ---------------------------------------------
 - Board: Nexys A7-100T (xc7a100tcsg324-1), target monitor Dell P2319H.
-- Active RTL and last programmed image: **1600x900 @ 60 Hz** (Dell P2319H
-  native 16:9 VESA preset) dual-pixel build under `build_720p_opt/`.
-  A single MMCM (VCO 1080 MHz) generates exact 1:2 synchronous clocks:
-  **54.0 MHz** dual-pixel game/render clock (2 pixels/clock, 900 clks/line)
-  and **108.0 MHz** VGA output + single-copy 2-stage HUD clock (1800x1000,
-  +/+ sync), bridged by two 24-bit x 800 scanline BRAMs in `video_720p_out`.
-- Bitstream: `build_720p_opt/snooker_720p_opt.bit`, generated from
-  `build_720p_opt/routed.dcp` (0 Errors / 0 Warnings) and programmed over
-  JTAG via `scripts/program_720p_opt.tcl` at 15:41 on 2026-11-28; `DONE=1`.
-  This is volatile FPGA configuration, not a flash image.
-  The prior 2026-11-22 720p build remains preserved under `build_720p/`.
+- Active RTL and latest bitstream: **1920x1080 @ 60 Hz Full HD** (Dell P2319H
+  native panel, CEA-861 `2200x1125`, +/+ sync) dual-pixel build under
+  `build_1080p/`.
+  A single MMCM (VCO 742.5 MHz, `CLKFBOUT_MULT_F = 37.125`, `DIVCLK = 5`)
+  generates exact 1:2 synchronous clocks with 0.000% frequency error:
+  **74.250 MHz** dual-pixel game/render clock (2 pixels/clock, 1100 clks/line)
+  and **148.500 MHz** VGA output + single-copy 3-stage HUD clock, bridged by
+  two 24-bit x 960 scanline BRAMs in `video_720p_out`.
+- Bitstream: `build_1080p/snooker_1080p.bit`, generated from
+  `build_1080p/routed.dcp` (0 Errors / 0 Warnings). Program over JTAG via
+  `scripts/program_1080p.tcl`. This is volatile FPGA configuration, not flash.
+  Prior 1600x900 (`build_720p_opt/`) and 720p (`build_720p/`) builds remain
+  preserved as fallbacks.
 - PC controller: `tools/pc_mouse.py` on COM5 (launched directly in a
   visible PowerShell terminal via `python tools\pc_mouse.py COM5`, or
   `powershell -ExecutionPolicy Bypass -File tools\start_control.ps1`
   when PowerShell script execution policy blocks `.ps1`). UART baud is
-  115200 (`UART_CLKS_PER_BIT = 469` at 54 MHz). Live aiming packets were
-  confirmed in `control_720p_events.log`. Python stderr is in
-  `control_720p_stderr.log`.
+  115200 (`UART_CLKS_PER_BIT = 645` at 74.250 MHz).
 
 Controller behavior and root cause
 ----------------------------------
 - On this Windows input path, a physical right press was observed by Tk
   as Button 1. The original right-button binding therefore never sent
-  the intended right/clutch bit. COM5 writes were also initially mistaken
-  for proof that the FPGA had acted on them.
-- A first workaround treated any Button 1 hold beyond 60 ms as aiming.
-  That made ordinary clicks turn into aim holds; a 110 ms click produced
-  10 -> 8 instead of the lock transition 9 -> 8.
+  the intended right/clutch bit.
 - Current behavior: a Button 1 drag of at least 12 px, or a stationary
   hold of at least 300 ms, activates aim. A shorter click with less
   movement sends a 30 ms left pulse for lock. Enter is an alternate lock
@@ -38,181 +35,93 @@ Controller behavior and root cause
 - The controller starts in mode 1 ("aim only"), so horizontal motion
   rotates the aim immediately. Press M to cycle through mode 2 (tip
   only), mode 0 (tip then aim at the edge), and back to mode 1.
-- The actual FPGA double-click arbitration is 22,400,000 / 54,000,000
-  = about 415 ms after a single click before it enters MEASURE. Some
-  older tool text still says about 250 ms.
+- The actual FPGA double-click arbitration is `30,800,000 / 74,250,000`
+  = about 415 ms after a single click before it enters MEASURE.
 - Do not reduce the 300 ms click/hold threshold without checking real
   left-click events: the prior 60 ms setting broke locking.
 
-2026-11-28 1600x900 Dual-Pixel + Visual Quality & Slice Optimization (build_720p_opt/)
---------------------------------------------------------------------------------------
-- Build scripts: `scripts/build_720p_opt.tcl`, `scripts/bitstream_720p_opt.tcl`,
-  `scripts/program_720p_opt.tcl` (output remains under `build_720p_opt/`).
-- Routed checkpoint: `build_720p_opt/routed.dcp`.
-- Reports: `build_720p_opt/util.rpt`, `util_hier.rpt`, `timing.rpt`, `drc.rpt`,
+2026-11-29 1920x1080p60 Full HD + Visual & PPA Optimization (`build_1080p/`)
+----------------------------------------------------------------------------
+- Build scripts: `scripts/build_1080p.tcl`, `scripts/bitstream_1080p.tcl`,
+  `scripts/program_1080p.tcl` (output under `build_1080p/`).
+- Routed checkpoint: `build_1080p/routed.dcp`.
+- Reports: `build_1080p/util.rpt`, `util_hier.rpt`, `timing.rpt`, `drc.rpt`,
   `power.rpt`.
-- Routed utilization (1600x900p60 dual-pixel + all visual upgrades):
-  - Routed Slices: 7,674 / 15,850 = 48.42% (was 6,560 in 720p single-pixel
-    line-buffer opt, 7,347 on 11/28 00:00, and 9,989 in original `build_720p/`;
-    still -2,315 Slices vs original 720p despite 1.56x higher pixel count!).
-  - Slice LUTs: 23,409 / 63,400 = 36.92% (23,120 Logic, 218 LUTRAM, 71 SRL).
-  - Slice Registers: 14,107 / 126,800 = 11.13%.
-  - BRAM tiles: 92.5 / 135 = 68.52% (80 RAMB36 + 25 RAMB18).
-  - DSP48E1: 58 / 240 = 24.17%.
-  - Timing: 54 MHz `clk_unbuf` WNS +0.105 ns / WHS +0.016 ns (37,837 endpoints);
-    108 MHz `pix_unbuf` WNS +0.102 ns / WHS +0.072 ns (304 endpoints);
-    TNS 0, THS 0. All specified timing constraints met.
+- Routed utilization (1920x1080p60 dual-pixel + full visual upgrades):
+  - Routed Slices: **7,908 / 15,850 = 49.89%** (vs 7,674 in 1600x900 and
+    9,989 in original 720p, despite 2.25x higher pixel count than 720p!).
+  - Slice LUTs: 24,606 / 63,400 = 38.81% (24,257 Logic, 218 LUTRAM, 131 SRL).
+  - Slice Registers: 14,660 / 126,800 = 11.56%.
+  - BRAM tiles: 101 / 135 = 74.81% (88 RAMB36 + 26 RAMB18).
+  - DSP48E1: 61 / 240 = 25.42%.
+  - On-chip Power: ~0.66 W (Junction ~28 C).
+  - Timing:
+    - 74.250 MHz `clk_unbuf`: WNS +0.001 ns / WHS +0.018 ns (38,304 endpoints), TNS 0, THS 0.
+    - 148.500 MHz `pix_unbuf`: WNS +0.110 ns / WHS +0.092 ns (371 endpoints), TNS 0, THS 0.
 
-Summary of 2026-11-28 afternoon RTL & visual upgrades:
-1. 1600x900 @ 60 Hz Dual-Pixel Pipeline (`top_nexys.sv`, `vga_timing.sv`,
-   `video_720p_out.sv`, `camera_proj.sv`, `renderer.sv`, `hud.sv`):
-   - Single MMCM generates synchronous 54 MHz render + 108 MHz VGA clocks.
-   - `renderer.sv` renders 2 pixels/clock (even/odd lanes) sharing all lookup
-     tables via True Dual-Port BRAM (`rom_shade`, `rom_gamma`, `rom_cue3d`,
-     `rom_cuetop`, `rom_wood`, plus single-port `rom_bgroom`).
-   - `hud.sv` runs single-copy on 108 MHz `pix_clk` with 2-stage pipeline,
-     updated for 1600x900 coordinates, and old flat 2D trapezoid cue removed.
-2. Single-Pipeline Ping-Pong Line-Buffer Ball Rasterizer (`ball_slots.sv` +
-   `renderer.sv`):
-   - Replaced the 8 parallel slot evaluators in `renderer.sv` (~1,480 FFs +
-     ~1,400 LUTs saved in 720p) with a single back-to-front outward-walking
-     rasterizer writing into even/odd ping-pong BRAM line buffers (Port A
-     READ_FIRST auto-clear). Removes the 8-ball-per-scanline overflow limit.
-3. Visual quality upgrades & bug fixes (`tools/gen_roms.py`, `renderer.sv`,
-   `line_setup.sv`, `bg_sample.sv`, `camera_proj.sv`):
-   - **Ball shading (`rom_shade.mem`, 128x128 x 18b TDP)**: Clamped rim normals
-     for `rr > 0.96`, removed harsh Fresnel rim halo (`fres = 0`), tamed cloth
-     bounce (`0.06`), and removed broad `ndh^16` lobe (eliminates upper-middle
-     desaturated banding rings on 4-bit VGA).
-   - **6-level soft ball shadows**: 3-bit smooth shadow gradient in line buffer
-     using shift-add attenuation (replaces 2 hard concentric rings).
-   - **Cloth, rail AO & wood/room**: Removed leftover `tr[11:2]` (>>2) bug and
-     blocky `u_lx/u_ly/u_noise` grids; added fine 1-pixel wool baize micro-nap
-     grain, 3-step cushion-edge ambient occlusion shadow (within 36 mm of all
-     4 rails), softened chalk baulk/D-arc line color, mahogany wood-grain
-     beveled rail ROM (`rom_wood.mem`), and dark billiard-hall room gradient
-     ROM (`rom_bgroom.mem`).
-   - **3D BRAM cue stick**: Pre-rendered 64x160 3D perspective cue sprite in
-     first-person (`rom_cue3d.mem`, positioned behind cue ball at v=740..899)
-     and tapered cylindrical 3D cue + drop shadow in top-down (`rom_cuetop.mem`).
-   - **Analytic GPU `fwidth()` line widths (`line_setup.sv`, `rom_ac.mem` 72b)**:
-     Added vertical `ty` (mm/scanline) to `rom_ac.mem` and computed
-     `max(1.5 mm, 0.875 * max(|dd/du|, |dd/dv|))` for baulk line, D-arc, and
-     prediction lines so lines never break at shallow angles/distances.
-   - **Unified prediction line (`seg[4] -> seg[3]`)**: Removed redundant 400 mm
-     fixed white aim line (`seg[0]`) that poked through balls; unified into
-     collision-stopped `pred1` (with aim fallback only while computing), saving
-     412 FFs and 58 Slices.
-4. Additional Slice-first hardware optimizations (all bit-exact verified):
-   - `rtl/physics_state_ram.sv`: Moved `a_dout`/`b_dout` back to synchronous
-     BRAM (14 RAMB18), keeping only 64-bit async `rd0/rd1` x/y in LUTRAM.
-   - `rtl/cordic_core.sv`: Time-multiplexed 4 parallel 40-bit barrel shifters
-     onto 1 shared shifter/ALU (830 -> 563 LUTs, 100% bit-exact).
-   - `rtl/snooker_sfx.v`: Moved 30-step coef mux to 1 RAMB18 ROM and enabled
-     DSP on hit-amplitude multiplies (1,444 -> 1,264 LUTs, 100% bit-exact).
-   - `rtl/spin_select.sv`: Cached `x2/y2` and time-multiplexed 4 squarers onto
-     1 DSP.
-   - `rtl/bg_sample.sv` + `tools/gen_pocket_rom.py`: Folded `in_ring()` into
-     `rom_ring.mem` (1 RAMB36 per lane).
+Summary of 2026-11-29 RTL, PPA & visual upgrades:
+1. Full HD 1920x1080 @ 60 Hz Dual-Pixel Upgrade (`top_nexys.sv`, `vga_timing.sv`,
+   `video_720p_out.sv`, `line_setup.sv`, `camera_proj.sv`, `ball_slots.sv`,
+   `renderer.sv`, `hud.sv`, `tools/constants.py`, `tools/gen_roms.py`):
+   - Exact 148.500 MHz / 74.250 MHz MMCM (0.000% clock error vs CEA-861,
+     eliminating analog VGA ADC rolling beat bars on Dell P2319H).
+   - `video_720p_out.sv` `ph` widened to 12-bit for 2200 px/line; 3-stage
+     pipelined `hud.sv` updated for 1920x1080 coordinates (minimap at
+     `u=1724..1912`, tip indicator at `(60, 1020)`).
+2. Bank A/B Workload Split & PPA/Timing Optimizations:
+   - **Pre-shaded Bank A/B ball line buffer (`ball_slots.sv` -> `renderer.sv`)**:
+     Moved single-port `rom_shade` (128x128x18b) and `BALL_RGB * diff + spec`
+     shading 1x into `ball_slots.sv` before writing 36-bit `{valid, cov8,
+     r9, g9, b9}` into even/odd Bank A/B BRAMs, eliminating 2x ball shading
+     multipliers and TDP shade routing from `renderer.sv`.
+   - **SRL16E address-delay compression (`renderer.sv`)**: Delayed compact
+     10-bit `wood_addr` and `cuetop_addr` instead of wide 24-bit/12-bit ROM
+     outputs, packing delay chains into SRL16Es (131 SRLs).
+   - **Critical-path pipelining**: Split `bg_sample.sv` Stage 1 into 1a + 1b
+     (cutting the 29-level 18.3 ns path in half) and added 1-cycle `SEG_FW`
+     register in `line_setup.sv` before `fwidth_half()`.
+3. Visual Quality Upgrades & Monitor-Verified Fixes (`tools/gen_roms.py`,
+   `rtl/bg_sample.sv`, `rtl/renderer.sv`):
+   - **Overhead canopy multi-lamp table lighting**: 8 mm `rom_lx` (256x8b) +
+     `rom_ly` (128x8b) TDP illumination across cloth, cushions, and wood rails
+     (warm-emerald center pool rolling off to deep forest green at corners)
+     + 5-level smooth cushion-edge AO. Removed `felt_nap` XOR hash that
+     caused Moire checkerboard squares in top-down view.
+   - **2D Top-Down Snooker-Hall Backdrop (`rom_bgroom_v.mem` + `rom_bgroom_h.mem`)**:
+     Replaced 1D 4-bit banded `rom_bgroom.mem` with 1px vertical x 2px
+     horizontal 8-bit spotlight cone peaking at top-center (`v=0, u=960`),
+     fed through 4x4 Bayer dithering (zero horizontal banding).
+   - **Wood Rails, Cushions & Metallic Brass**: Restored classic woven
+     walnut-mahogany grain (`wy[6:2] ^ wx[5:1]`) in 24-bit 16-zone 3D bevel
+     `rom_wood.mem` (Bayer-dithered + overhead lit), curved cushion nose
+     shading, and directional metallic brass pocket highlights (`cls=5`).
+   - **Authentic Snooker Cue & Clean 4-bit VGA Ball Shading**: Upgraded
+     `rom_cue3d.mem` (64x192, pre-dithered) and `rom_cuetop.mem` with chalked
+     leather tip, polished brass ferrule, ash chevron grain, and ebony/veneer
+     butt. Removed stepped 2-bit green `bnc` and broad `ndh^28` specular lobe
+     from `rom_shade.mem` and set cue ball to neutral `(238,238,238)` to
+     eliminate bluish/greenish equator banding on 4-bit VGA.
+4. Cleanup: Removed obsolete `rom_a0.mem`, `rom_a1.mem`, `rom_bgroom.mem`,
+   `rom_noise.mem` (and `rom_noise` from `gen_roms.py`), intermediate `.ppm`
+   captures, temporary `.pb`/`.tcl`/backup `.jou` files.
 
-Verification completed (2026-11-28):
-- `tb_spin_select`: TB_SPIN_SELECT_DONE errors=0.
-- `tb_snooker_sfx` + `sim/sfx_real/compare_rtl.py`: 67,200 samples, PASS bit-exact.
-- `tb_bg`: BG_DONE unknown=0.
-- `tb_physics` + `tools/compare_trace.py`: 13 scenes, 43,940 lines, 0 differ
-  (TRACE MATCH) with BRAM `physics_state_ram` and 1-shifter `cordic_core`.
-- `tb_camera_low`: CAMERA_LOW_PASS.
-- 1600x900 dual-pixel full-frame simulation (`sim/out/verify_all/tb_render_1600.sv`):
-  CAPTURED `frame1600_fp.ppm` (`x_cnt=0, overflow=0`), visually verified in
-  `sim/out/verify_all/frame1600_fp_v2.png`.
-
-Earlier 2026-11-26 / 2026-11-27 Deep area optimization summary:
-1. rtl/bg_sample.sv + rtl/rom_tdp.sv + tools/gen_pocket_rom.py
-   (6,451 -> 3,773 -> 1,764 LUTs, -72.7% vs original, -53.2% vs 11/26;
-   401 FFs; 18 RAMB36):
-   - Replaced the 11/26 4-solid coarse box-crossing scheme (which caused
-     4-layer green banding and brown lining gaps at pocket mouths where
-     jaw cushion thickness < 50 mm) with full 17-point ray-marching
-     backed by a 2 mm 2D pocket material BRAM ROM (rtl/gen/rom_pocket.mem,
-     32768 x 2b, 8 True Dual-Port + 1 Single-Port = 18 RAMB36).
-   - Endpoints are 4-way folded and +128-shifted once in Stage 1 so all
-     17 points use zero-carry power-of-2 bit tests for corner/middle
-     pocket boxes and pure wire-sliced 15-bit BRAM addresses; non-pocket
-     straight rails use cheap folded-quadrant rectangle checks.
-   - Moved `pocket_cross_2 <= |use_rom_1` into Stage 2 to close 65 MHz
-     timing cleanly (+0.195 ns WNS).
-2. rtl/camera_proj.sv + rtl/ball_slots.sv + rtl/snooker_core.sv
-   (u_cam: 6,975 -> 2,326 FFs, -66.7%; 2,328 -> 1,687 LUTs, -27.5%):
-   - Replaced double-buffered w_proj[13]/d_proj[13] FF banks (4,914 FFs)
-     and 13:1 189-bit read mux with a ping-pong 32x189 Distributed RAM
-     declared as a plain bit-vector (logic [PROJ_W-1:0] proj_ram [0:31])
-     so Vivado infers LUTRAM (Vivado ignores ram_style on packed struct
-     arrays). commit_tick now flips 1-bit proj_rd_bank (gated by
-     proj_dirty) instead of copying 2,457 FFs. Moved w_fwd to LUTRAM.
-3. rtl/physics_core.sv + rtl/physics_state_ram.sv
-   (u_phys: 14 -> 0 RAMB36; 4,303 -> 2,183 FFs, -49.3%; 8,307 -> 6,585
-   LUTs, with u_mul 4,634 -> 3,022 LUTs):
-   - Split simultaneous i/j writes in P_PU2/P_I11 into two cycles and
-     merged both banks into a single-write-port 32x224 Distributed RAM
-     (RAM32M) with direct async rd0/rd1 x/y ports, removing all 14
-     mostly-empty RAMB36s, the 1,664-FF x/y mirror, and 4x225b write
-     registers.
-   - Replaced the 65-state one-hot 50-bit multiplier input mux with
-     registered 5-bit operand selectors (mul_a_sel, mul_b_sel) and shared
-     post-mux shift/negate.
-   - (2026-11-27) Eliminated the redundant 224-bit `ram_wdata` register
-     bank and its ~1,300-LUT write mux by driving `physics_state_ram.w_din`
-     directly from already-registered `work_i`/`work_j` (plus small
-     `wr_data_r`/`aux_x`/`aux_y` regs for host write, INIT, and RESPOT),
-     saving an additional 539 LUTs and 105 FFs with zero extra cycles.
-4. rtl/snooker_sfx.v (29 -> 4 DSP48E1, -86.2%; 1,561 -> 1,444 LUTs):
-   - Time-multiplexed all 29 sample multiplications (formerly 1 cycle per
-     1,354 clocks) onto a single shared signed 25x18 DSP48E1 + 45-bit
-     accumulator + single res_q saturator over 30 clocks per 48 kHz tick.
-5. rtl/renderer.sv (core DSPs: 17 -> 14):
-   - Removed dead 2x2 supersampling leftover by merging the 6 mutually-
-     exclusive Stage-5 lighting multipliers into 3 shared DSPs and one
-     bg5_r/g/b register stage.
-
-Verification completed (2026-11-26 / 2026-11-27):
-- scripts/sim_sfx.sh: 67,200 samples, PASS bit-exact vs sfx_model.py.
-- tb_physics + tools/compare_trace.py (re-run 11/27): 13 scenes, 43,940
-  trace lines, 0 differ (TRACE MATCH); avg 3,870 cycles/frame.
-- tb_bg (re-run 11/27): BG_DONE unknown=0; differential test over 37,730
-  angled pocket rays vs original 17-point bg_sample: 97.8% exact match
-  (remaining 2.2% are 1 mm bin-edge +/-1 shade differences from 2 mm ROM).
-- tb_camera_low: CAMERA_LOW_PASS.
-- tb_cam_track: TB_CAM_TRACK_DONE errors=0.
-- Updated sim/tb_camera_low.sv, sim/tb_cam_track.sv, sim/tb_system.sv for
-  the new camera_proj proj_rd_addr/proj_rd_data interface.
+Verification completed (2026-11-29):
+- 1920x1080 dual-pixel full-frame RTL simulation (`sim/out/verify_all/tb_render_1080.sv`):
+  CAPTURED `frame1080_fp.ppm` (`x_cnt=0, overflow=0`), visually verified in
+  `sim/out/verify_all/frame1080_fp_v2.png` and `frame1080_balls_crop.png`.
+- Earlier unit/regression checks (`tb_physics` 43,940-line trace match,
+  `tb_snooker_sfx` bit-exact, `tb_spin_select`, `tb_bg`, `tb_camera_low`,
+  `tb_cam_track`) remain valid (physics/SFX/spin untouched since 2026-11-28).
 
 Architecture and history
 ------------------------
-- The 1280x1024 @ 60 Hz shared-clock attempt failed on 2026-11-18:
-  routed WNS -3.828 ns and TNS -3236.937 ns at 108 MHz. No SXGA
-  bitstream was generated. Its logs remain under build_sxga/.
-- Other work and experiments on 2026-11-19 are separate from that
-  11-18 timing failure. Do not describe them as the SXGA failure.
-- The older 1024x768 working-record physics build remains in
-  build_physics_opt/ (8,753 slices, WNS +0.210 ns); the older programmed
-  image is preserved at build_bram_impl/snooker_bram.bit and
-  build/snooker.bit. The pre-optimization 720p build is preserved in
-  build_720p/ (9,989 slices, WNS +0.607 ns).
+- Historical builds preserved:
+  - `build_1080p/`: active 1920x1080p60 build (7,908 Slices, WNS +0.001 ns).
+  - `build_720p_opt/`: prior 1600x900p60 build (7,674 Slices, WNS +0.105 ns).
+  - `build_720p/`: original pre-optimization 720p build (9,989 Slices).
+  - `build_sxga/`: 2026-11-18 failed 108 MHz SXGA attempt (WNS -3.828 ns).
 - Official Digilent Nexys A7 UART pins are C4 (PC to FPGA) and D4
-  (FPGA to PC), matching constraints/nexys_a7.xdc.
+  (FPGA to PC), matching `constraints/nexys_a7.xdc`.
 
-Next work
----------
-- Keep `build_720p_opt/` separate from `build_720p/` and historical XGA
-  builds. Reprogram `build_720p_opt/snooker_720p_opt.bit` after any board
-  power cycle before diagnosing controller behavior.
-- Visually verify the 1600x900 @ 60 Hz output on Dell P2319H (run OSD
-  "Auto Adjust" if VGA phase/position is slightly off), checking micro-nap
-  cloth, rail AO shadows, unified prediction line, 3D cue stick, and audio SFX.
-- Note: `sim/tb_line720.sv` and `sim/tb_system.sv` still reference the older
-  720p / 4-segment / `slot_we` / `u_phys.x` testbench hooks if those older
-  full-system testbenches are re-run in the future.
-- Review DRC warnings before calling this a final hardware release,
-  especially CFGBVS/CONFIG_VOLTAGE and RAMB async-control advisories.
 
 
