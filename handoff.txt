@@ -1,12 +1,6 @@
 FPGA Snooker Handoff
 
-unfixed bugs
-遠方球洞邊邊綠色球框還是有部分被棕色吞掉，感覺不是從17層往上加能解決的，因為像是三顆棕色1/4圓，可能是某種算法edge case bug
-白球移動階段如果回到螢幕位置下方，還沒脫離螢幕但中心已經來離開螢幕球就會消失，其他球不確定是否有同樣問題，感覺要多幾行額外運算?
-瞄準階段 如果球依著球框，不會被高起來的球框遮住，跟優先級有關。
-擊球完的旋轉動畫可以再慢一倍
-
-Current state (2026-11-29 22:13, Asia/Taipei)
+Current state (2026-11-30 16:38, Asia/Taipei)
 ---------------------------------------------
 - Board: Nexys A7-100T (xc7a100tcsg324-1), target monitor Dell P2319H.
 - Active RTL and latest bitstream: **1920x1080 @ 60 Hz Full HD, full 15-red snooker (22 balls)**
@@ -18,9 +12,9 @@ Current state (2026-11-29 22:13, Asia/Taipei)
   and **148.500 MHz** VGA output + single-copy 3-stage HUD clock, bridged by
   two 24-bit x 960 scanline BRAMs in `video_720p_out`.
 - Bitstream: `build_1080p/snooker_1080p.bit`, generated from
-  `build_1080p/routed.dcp` (22:13 build; ready to program over JTAG via
-  `scripts/program_1080p.tcl` — note: volatile FPGA configuration, not flash;
-  board was last programmed with the 19:46 build).
+  `build_1080p/routed.dcp` (2026-11-30 16:20 build, 0 DRC errors, 0 timing failures;
+  program over JTAG via `scripts/program_1080p.tcl` — note: volatile FPGA
+  configuration, not flash).
   Prior 1600x900 (`build_720p_opt/`) and 720p (`build_720p/`) builds remain
   preserved as fallbacks.
 - PC controller: `tools/pc_mouse.py` on COM5 (launched directly in a
@@ -46,23 +40,23 @@ Controller behavior and root cause
 - Do not reduce the 300 ms click/hold threshold without checking real
   left-click events: the prior 60 ms setting broke locking.
 
-2026-11-29 1920x1080p60 Full HD + Visual & PPA Optimization (`build_1080p/`)
-----------------------------------------------------------------------------
+2026-11-30 1920x1080p60 Full HD + Bug Fixes & PPA Optimization (`build_1080p/`)
+-----------------------------------------------------------------------------
 - Build scripts: `scripts/build_1080p.tcl`, `scripts/bitstream_1080p.tcl`,
   `scripts/program_1080p.tcl` (output under `build_1080p/`).
 - Routed checkpoint: `build_1080p/routed.dcp`.
 - Reports: `build_1080p/util.rpt`, `util_hier.rpt`, `timing.rpt`, `drc.rpt`,
   `power.rpt`.
-- Routed utilization (1920x1080p60 dual-pixel + 15-red 22-ball + shared-bg/low-freq opt):
-  - Routed Slices: **8,148 / 15,850 = 51.41%** (-634 Slices vs 19:46 build).
-  - Slice LUTs: **24,816 / 63,400 = 39.14%** (24,301 Logic, 408 LUTRAM, 107 SRL; -2,723 LUTs vs 19:46 build).
-  - Slice Registers: **15,015 / 126,800 = 11.84%** (-879 FFs).
-  - BRAM tiles: **81.5 / 135 = 60.37%** (68 RAMB36 + 27 RAMB18; -18.5 tiles / -19 RAMB36).
-  - DSP48E1: **55 / 240 = 22.92%** (-7 DSPs).
-  - On-chip Power: **0.613 W** (Junction 27.8 C).
+- Routed utilization (2026-11-30 1920x1080p60 dual-pixel + 15-red 22-ball + all 4 bug fixes):
+  - Routed Slices: **8,428 / 15,850 = 53.17%**
+  - Slice LUTs: **25,564 / 63,400 = 40.32%** (25,026 Logic, 426 LUTRAM, 112 SRL)
+  - Slice Registers: **15,057 / 126,800 = 11.87%** (+42 FFs vs 11/29)
+  - BRAM tiles: **81.5 / 135 = 60.37%** (68 RAMB36 + 27 RAMB18; **+0.0 BRAM** vs 11/29)
+  - DSP48E1: **62 / 240 = 25.83%** (+7 DSPs vs 11/29)
+  - On-chip Power: **0.627 W** (Junction 27.9 C).
   - Timing (ALL user constraints met):
-    - 74.250 MHz `clk_unbuf`: **WNS +0.028 ns / WHS +0.055 ns** (39,441 endpoints), TNS 0, THS 0.
-    - 148.500 MHz `pix_unbuf`: **WNS +0.007 ns / WHS +0.022 ns** (385 endpoints), TNS 0, THS 0.
+    - 74.250 MHz `clk_unbuf`: **WNS +0.007 ns / WHS +0.025 ns** (40,069 endpoints), TNS 0, THS 0.
+    - 148.500 MHz `pix_unbuf`: **WNS +0.002 ns / WHS +0.096 ns** (375 endpoints), TNS 0, THS 0.
 
 Summary of 2026-11-29 RTL, PPA & visual upgrades:
 -1. 22:13 Shared-background & low-frequency dual-pixel PPA optimization + timing closure:
@@ -155,22 +149,17 @@ Summary of 2026-11-29 RTL, PPA & visual upgrades:
      ball, auto-sets `cue_controller.psi`, and smoothly orbits + zooms in to
      `BACK = 560 mm` (~0.75 s), yielding immediately on `user_aim_act`.
 
-Verification completed (2026-11-29):
-- 1920x1080 15-red dual-pixel full-frame RTL simulation (`sim/out/verify_all/tb_render_1080.sv`):
-  CAPTURED `frame1080_fp.ppm` (`x_cnt=0, overflow=0`), visually verified in
-  `sim/out/verify_all/frame1080_fp_v4.png`.
-- 22-ball camera raycast & polar transition unit test (`sim/tb_cam_trans_ray.sv`):
-  `ALL_TESTS_PASSED`.
+Verification completed (2026-11-30):
+- 1920x1080 15-red dual-pixel bug-fix RTL simulations (`sim/out/verify_fixes/`):
+  - `tb_verify_analytic.sv` -> `analytic_zoom_pockets.png` (`x_cnt=0, overflow=0`):
+    zero-BRAM analytic seam crossing eliminates brown bites on far corner and middle pockets.
+  - `tb_verify_bugs.sv` -> `fix2_bottom.png`, `fix3_rail_occ.png` (`x_cnt=0, overflow=0`):
+    verified 16-bit `vc`/`vs` bottom-edge ball visibility (`vc > 1080`) and 9-level raised
+    baulk cushion occlusion of balls tight against the near rail.
+- Unit tests (`sim/tb_cam_trans_ray.sv` `ALL_TESTS_PASSED` with 2x slower `>>> 4` transition;
+  `sim/tb_bg.sv` `BG_DONE unknown=0`).
 - Earlier unit/regression checks (`tb_physics` 43,940-line trace match,
-  `tb_snooker_sfx` bit-exact, `tb_spin_select`, `tb_bg`, `tb_camera_low`,
-  `tb_cam_track`) remain valid (physics/SFX/spin untouched since 2026-11-28).
+  `tb_snooker_sfx` bit-exact, `tb_spin_select`, `tb_camera_low`, `tb_cam_track`)
+  remain valid (physics/SFX/spin untouched since 2026-11-28).
 
-Architecture and history
-------------------------
-- Historical builds preserved:
-  - `build_1080p/`: active 1920x1080p60 build (7,908 Slices, WNS +0.001 ns).
-  - `build_720p_opt/`: prior 1600x900p60 build (7,674 Slices, WNS +0.105 ns).
-  - `build_720p/`: original pre-optimization 720p build (9,989 Slices).
-  - `build_sxga/`: 2026-11-18 failed 108 MHz SXGA attempt (WNS -3.828 ns).
-- Official Digilent Nexys A7 UART pins are C4 (PC to FPGA) and D4
-  (FPGA to PC), matching `constraints/nexys_a7.xdc`.
+
